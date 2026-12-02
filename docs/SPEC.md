@@ -135,7 +135,7 @@ Every URL of the website is listed here; anything not on this list returns the 4
 - Top links scroll smoothly to their section (instant jump when reduce motion is on). The top bar gets a thin bottom border once the page scrolls.
 - A logged-in admin sees "Open dashboard" instead of the order buttons.
 
-### 2. Log in
+### 2. Log in (FR-02)
 - Shows: Email, Password with a show / hide eye button, "Log in" button, link "New to AJORA? Create account".
 - Reactions:
 - Enter key submits. Button changes to "Logging in…".
@@ -148,7 +148,7 @@ Every URL of the website is listed here; anything not on this list returns the 4
 - Blocked account (shown only after the correct password): "This account is blocked. Please contact AJORA support."
 - Not in version 1: forgot password (not in the document); a small line says "Forgot your password? Contact AJORA support."
 
-### 3. Create account
+### 3. Create account (FR-01)
 - Shows: Full name, Email, Phone (hint 03XX-XXXXXXX), Password, Confirm password, a short privacy line ("Your location is used only for your own orders"), "Create account" button, link "Already have an account? Log in".
 - Reactions:
 - Each field is checked when the user leaves it; the password shows a 3-tick list: at least 8 characters, not a common password, not the same as your email.

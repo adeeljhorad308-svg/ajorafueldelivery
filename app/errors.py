@@ -1,6 +1,8 @@
 """Error pages: plain words, never a code or stack trace (docs/SPEC.md screen 20)."""
 
-from flask import render_template, request
+import gzip
+
+from flask import current_app, make_response, render_template, request
 from flask_wtf.csrf import CSRFError
 
 from app.security import security_logger
@@ -59,9 +61,31 @@ def _log(status, error):
         security_logger().info("429 path=%s", request.path)
 
 
+def _compress_if_accepted(response):
+    # Flask-Compress skips every non-2xx response by design, so error pages
+    # (400/403/404/429/500) are never compressed by it - this is the one
+    # place that compresses them ourselves, the same way, for the same pages.
+    if "gzip" not in request.headers.get("Accept-Encoding", "").lower():
+        return response
+    min_size = current_app.config.get("COMPRESS_MIN_SIZE", 500)
+    body = response.get_data()
+    if len(body) < min_size:
+        return response
+    response.set_data(gzip.compress(body, compresslevel=6))
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Content-Length"] = str(response.content_length)
+    vary = response.headers.get("Vary")
+    if not vary:
+        response.headers["Vary"] = "Accept-Encoding"
+    elif "accept-encoding" not in vary.lower():
+        response.headers["Vary"] = f"{vary}, Accept-Encoding"
+    return response
+
+
 def _render(status, error):
     _log(status, error)
-    return render_template("errors.html", content=ERROR_CONTENT[status]), status
+    response = make_response(render_template("errors.html", content=ERROR_CONTENT[status]), status)
+    return _compress_if_accepted(response)
 
 
 def init_errors(app):

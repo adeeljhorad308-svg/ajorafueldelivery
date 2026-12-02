@@ -51,6 +51,14 @@ def test_register_role_is_always_customer_even_if_posted(client, app):
     assert user["role"] == "customer"
 
 
+def test_register_password_is_stored_as_a_scrypt_hash_not_plaintext(client, app):
+    client.post("/register", data=_register_payload())
+    with app.app_context():
+        user = user_queries.find_by_email(get_db(), "ayesha@example.com")
+    assert user["password_hash"] != VALID_PASSWORD
+    assert user["password_hash"].startswith("scrypt:")
+
+
 def test_register_logs_in_and_redirects_to_customer_home(client):
     response = client.post("/register", data=_register_payload(), follow_redirects=False)
     assert response.status_code == 302

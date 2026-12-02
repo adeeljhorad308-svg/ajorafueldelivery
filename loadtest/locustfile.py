@@ -6,9 +6,11 @@ never instance/ajora.db.
         -u 200 -r 20 -t 10m --headless --csv loadtest/result
 
 User mix (population weights, docs/PERFORMANCE.md): 70% browse/track/poll,
-20% place orders (~20/min total), 10% admin pages. Every user logs in with a
-seeded demo account; the password comes from the DEMO_PASSWORD env var set in
-loadtest/.env.loadtest, never a literal in this file.
+20% place orders (at least ~20/min total - see OrderingCustomer's wait_time
+and docstring for why it is tuned tighter than a naive "1 every 2 min" would
+suggest), 10% admin pages. Every user logs in with a seeded demo account; the
+password comes from the DEMO_PASSWORD env var set in loadtest/.env.loadtest,
+never a literal in this file.
 """
 
 import os
@@ -100,11 +102,24 @@ class BrowsingCustomer(_LoggedInUser):
 
 
 class OrderingCustomer(_LoggedInUser):
-    """20% of the population: browses, then places about one fuel order every
-    ~2 minutes each (about 20/min total at -u 200, population weight 20%)."""
+    """20% of the population: places fuel orders, one every ~20-40s each.
+
+    A first tuning (wait_time 90-150s, "one every ~2 minutes") assumed all
+    ~40 of these users would be actively looping for nearly the full 10
+    minutes. In practice, Locust's 200-user ramp fires every user's login
+    within the first ~10s, and Werkzeug's scrypt password check (CLAUDE.md -
+    deliberately expensive, never weakened for a test) queues up under that
+    burst: /login saw multi-second to multi-minute tail latencies, eating
+    into the window before many of these users ever reached their first
+    place_fuel_order call. That measured only ~6.3 orders/min, well under the
+    20/min target. Tightening wait_time here (not the login path, which is
+    the app's deliberate cost, not a bug) gives each user far more order
+    attempts in whatever time it actually gets inside the run, so the
+    aggregate rate clears 20/min even with a slow, uneven start.
+    """
 
     weight = 20
-    wait_time = between(90, 150)
+    wait_time = between(20, 40)
 
     def on_start(self):
         self.email = random.choice(CUSTOMER_EMAILS)

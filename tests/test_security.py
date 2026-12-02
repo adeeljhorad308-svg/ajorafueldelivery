@@ -40,6 +40,19 @@ def test_headers_on_404(client):
     _assert_always_on_headers(response)
 
 
+def test_404_page_is_compressed_when_client_accepts_gzip(client):
+    response = client.get("/this-does-not-exist", headers={"Accept-Encoding": "gzip"})
+    assert response.status_code == 404
+    assert response.headers.get("Content-Encoding") in ("gzip", "br")
+    assert "Accept-Encoding" in response.headers.get("Vary", "")
+
+
+def test_404_page_is_not_compressed_without_accept_encoding(client):
+    response = client.get("/this-does-not-exist")
+    assert response.status_code == 404
+    assert "Content-Encoding" not in response.headers
+
+
 def test_all_8_headers_in_production(app):
     app.config["ENV"] = "production"
     app.config["DEBUG"] = False
