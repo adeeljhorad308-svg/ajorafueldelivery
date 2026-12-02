@@ -1,1 +1,2 @@
 app/static/js/vendor/* -text
+*.sh text eol=lf

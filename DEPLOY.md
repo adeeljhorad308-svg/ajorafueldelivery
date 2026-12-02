@@ -2,87 +2,112 @@
 
 This is a reference for a real deploy. Nothing here has been run against a live
 PythonAnywhere account as part of this pass — follow it step by step and adjust
-the username/paths to match the account.
+the username/paths to match the account. Most of the repeatable steps are now
+scripted in `deploy/` — this doc explains what each script does and lists the
+steps that still have to be done by hand in the PythonAnywhere web UI.
 
-## 1. Clone and set up the virtualenv
+## 1. Cloning a private repo
 
-In a PythonAnywhere Bash console:
+If `adeeljhorad308-svg/ajorafueldelivery` is private, PythonAnywhere can't
+clone it with a plain `git clone` URL. Use a GitHub **fine-grained personal
+access token**, scoped as narrowly as possible:
+
+1. On github.com: **Settings → Developer settings → Personal access tokens →
+   Fine-grained tokens → Generate new token**.
+2. **Repository access**: "Only select repositories" → pick exactly
+   `adeeljhorad308-svg/ajorafueldelivery`.
+3. **Permissions**: Repository permissions → **Contents: Read-only**. Nothing
+   else.
+4. **Expiration**: 30 days.
+5. Generate it and copy the token once — GitHub only shows it that one time.
+
+In the PythonAnywhere Bash console, clone with the token typed directly into
+the command (never save it to a file, never put it in a script):
+
+```
+git clone https://<token>@github.com/adeeljhorad308-svg/ajorafueldelivery.git ajora
+cd ajora
+```
+
+Immediately afterwards, strip the token back out of the stored remote URL, so
+it doesn't sit on disk in `.git/config`:
+
+```
+git remote set-url origin https://github.com/adeeljhorad308-svg/ajorafueldelivery.git
+```
+
+With the token stripped, a later `git pull` (including inside
+`deploy/pythonanywhere_update.sh`) will prompt for credentials on a private
+repo, since there's no saved token anymore. PythonAnywhere has no GUI for SSH
+deploy keys on a free account, so for an ongoing deploy you have two realistic
+options:
+
+- Paste a fresh token into the remote URL each time before pulling (repeat the
+  `git remote set-url origin https://<token>@github.com/...` line, then set it
+  back to the plain URL afterwards), or
+- Generate an SSH key pair on the PythonAnywhere console (`ssh-keygen`), add
+  the public key as a **deploy key** on the GitHub repo (Settings → Deploy
+  keys, read-only is enough), and clone/pull over `git@github.com:...` instead
+  — this is the lower-friction option if you'll be updating often, since it
+  needs no token renewal every 30 days.
+
+If the repo is public, skip this section:
 
 ```
 git clone https://github.com/adeeljhorad308-svg/ajorafueldelivery.git ajora
 cd ajora
-mkvirtualenv --python=python3.12 ajora-venv
-pip install -r requirements.txt
 ```
 
-`requirements.txt` only (not `requirements-dev.txt`) — pytest, locust, playwright etc.
-are development-only and never belong on the server.
-
-## 2. Production `.env`
-
-Create `~/ajora/.env` (never commit it). Keys, values left blank for you to fill in:
+## 2. Run the setup script
 
 ```
-SECRET_KEY=
-FLASK_ENV=production
-DEBUG=0
-DATABASE_PATH=
-RATELIMIT_STORAGE_URI=memory://
-LOG_DIR=
-SESSION_IDLE_MINUTES=30
-SESSION_ABSOLUTE_HOURS=12
-DEMO_PASSWORD=
-TRUSTED_PROXY_COUNT=1
+bash deploy/pythonanywhere_setup.sh
 ```
 
-Notes on the values:
+This is idempotent — safe to rerun after a later `git pull`. It:
 
-- `SECRET_KEY` — generate with `python -c "import secrets; print(secrets.token_hex(32))"`.
-  The app refuses to start in production without it (`app/config.py`).
-- `FLASK_ENV=production`, `DEBUG=0` — the app also refuses to start in production
-  if `DEBUG` is on.
-- `DATABASE_PATH` — an absolute path under the project, e.g. `/home/<user>/ajora/instance/ajora.db`.
-- `RATELIMIT_STORAGE_URI=memory://` — correct for PythonAnywhere, which runs the
-  app as a single worker process (no need for Redis).
-- `TRUSTED_PROXY_COUNT=1` — PythonAnywhere terminates HTTPS and proxies to the
-  app over one hop, so this must be `1` for `X-Forwarded-For`/`X-Forwarded-Proto`
-  to be trusted (and for client IPs used by rate limiting to be correct). Leaving
-  it `0` behind a real proxy breaks rate limiting; setting it on a account that
-  isn't actually behind a trusted proxy lets clients spoof their IP — only set
-  it to `1` here because PythonAnywhere's proxy is the trusted hop.
-- `DEMO_PASSWORD` — only needed if you run `seed --demo`; leave blank otherwise.
+- Creates a virtualenv named `ajora` (python3.12) if one doesn't already exist,
+  and installs `requirements.txt` into it (never `requirements-dev.txt` — pytest,
+  locust, playwright etc. are development-only and never belong on the server).
+- Creates `.env` from `.env.example` only if `.env` doesn't already exist — it
+  generates a fresh `SECRET_KEY`, and sets `FLASK_ENV=production`, `DEBUG=0`,
+  `TRUSTED_PROXY_COUNT=1`, `RATELIMIT_STORAGE_URI=memory://`. It never prints
+  the key, and never touches an existing `.env`.
+  - `TRUSTED_PROXY_COUNT=1` because PythonAnywhere terminates HTTPS and
+    proxies to the app over one hop, so this must be `1` for
+    `X-Forwarded-For`/`X-Forwarded-Proto` to be trusted (and for client IPs
+    used by rate limiting to be correct) — never set this on an account that
+    isn't actually behind a trusted proxy, since that lets clients spoof
+    their IP.
+  - `DEMO_PASSWORD` is left blank; fill it in yourself only if you plan to run
+    `seed --demo` (see below).
+- Creates `instance/` and `logs/`.
+- Runs `flask --app wsgi init-db` only if no database file exists yet — it
+  never wipes an existing database on a rerun.
+- Prints the remaining manual steps (below), with your actual project path
+  already filled in.
 
-## 3. Database
+## 3. The manual steps the script prints
+
+**Demo data** (optional, for showing the project — never on a real production
+account with real users). Fill `DEMO_PASSWORD` in `.env` first, then:
 
 ```
-workon ajora-venv
-cd ~/ajora
-flask --app wsgi init-db
-```
-
-Demo data (optional, for showing the project — never on a real production
-account with real users):
-
-```
-flask --app wsgi seed --demo
+workon ajora && cd ~/ajora && flask --app wsgi seed --demo
 ```
 
 `seed` without `--demo` refuses to run when `FLASK_ENV=production` (`app/cli.py`).
 
-Create the real admin account:
+**Real admin account** (interactive, prompts for email and password in the
+terminal; password is not echoed — admins are never created any other way):
 
 ```
-flask --app wsgi create-admin
+workon ajora && cd ~/ajora && flask --app wsgi create-admin
 ```
 
-(Prompts for email and password in the terminal; password is not echoed. Admins
-are never created any other way.)
-
-## 4. WSGI file
-
-In the PythonAnywhere Web tab, open the WSGI configuration file for the app
-(something like `/var/www/<username>_pythonanywhere_com_wsgi.py`) and replace
-its contents with:
+**WSGI file** — in the PythonAnywhere Web tab, open the WSGI configuration file
+for the app (something like `/var/www/<username>_pythonanywhere_com_wsgi.py`)
+and replace its contents with what the setup script printed:
 
 ```python
 import os
@@ -99,39 +124,39 @@ load_dotenv(os.path.join(project_home, ".env"))
 from wsgi import app as application
 ```
 
-## 5. Virtualenv and static files mapping
+**Virtualenv and static files mapping** — in the Web tab:
 
-In the Web tab:
-
-- **Virtualenv**: path to the virtualenv created in step 1
-  (e.g. `/home/<username>/.virtualenvs/ajora-venv`).
+- **Virtualenv**: `/home/<username>/.virtualenvs/ajora`.
 - **Static files**: add a mapping
   - URL: `/static/`
   - Directory: `/home/<username>/ajora/app/static/`
 
-## 6. Force HTTPS and reload
+**Force HTTPS and reload**:
 
 - In the Web tab, turn **Force HTTPS** on.
 - Click **Reload** for the web app.
 - Visit `https://<username>.pythonanywhere.com/health` — should return
   `{"status": "ok"}`.
 
-## 7. How to update
+## 4. How to update
 
 ```
-cd ~/ajora
-git pull
+bash deploy/pythonanywhere_update.sh
 ```
 
-Then click **Reload** in the Web tab (or `touch` the WSGI file). If
-`app/schema.sql` changed, run the appropriate migration/`init-db` manually —
-`init-db` drops existing data, so never run it against a live database without
-a fresh backup first (step 8).
+In order: `git pull`, `pip install -r requirements.txt` into the `ajora`
+virtualenv, then `flask --app wsgi backup` right before you reload, so the
+backup reflects the database exactly as it stood at deploy time. The script
+does **not** reload the app — PythonAnywhere only exposes Reload as a Web tab
+click, so click **Reload** when it finishes. If `app/schema.sql` changed, run
+the appropriate migration/`init-db` manually, and only after the script's
+backup has completed — `init-db` drops existing data, so never run it against
+a live database without a fresh backup first.
 
-## 8. How to back up
+## 5. How to back up by hand
 
 ```
-workon ajora-venv
+workon ajora
 cd ~/ajora
 flask --app wsgi backup
 ```
@@ -147,12 +172,12 @@ tasks, so there is no way to run `flask --app wsgi backup` automatically on
 that tier. Two options:
 
 1. Upgrade to a paid PythonAnywhere plan and add a daily **Scheduled task**
-   running `cd ~/ajora && workon ajora-venv && flask --app wsgi backup`.
+   running `cd ~/ajora && workon ajora && flask --app wsgi backup`.
 2. Stay on the free tier and run the backup command by hand once a day, then
    download the file — acceptable for the FYP demo period, but not a real
    production guarantee.
 
-## 9. Uptime monitoring
+## 6. Uptime monitoring
 
 Add `https://<username>.pythonanywhere.com/health` to
 [UptimeRobot](https://uptimerobot.com) as an HTTP(s) monitor. It returns
