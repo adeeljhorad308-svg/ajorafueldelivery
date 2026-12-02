@@ -79,6 +79,25 @@ def test_search_sql_injection_returns_no_error(app, client, make_user):
         assert db.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"] == 2
 
 
+def test_checklist_13_script_tag_name_shows_as_text_in_list_and_panel(app, client, make_user):
+    make_user(email="admin@example.com", password=PASSWORD, role="admin")
+    user_id = make_user(
+        email="xss@example.com",
+        password=PASSWORD,
+        phone="03001234567",
+        full_name="<script>alert(1)</script>",
+    )
+    _login_as_admin(client, app)
+
+    list_body = client.get("/admin/customers").data.decode()
+    assert "<script>alert(1)</script>" not in list_body
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in list_body
+
+    panel_body = client.get(f"/admin/customers/{user_id}").data.decode()
+    assert "<script>alert(1)</script>" not in panel_body
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in panel_body
+
+
 def test_admins_never_appear_in_customer_list_or_panel(app, client, make_user):
     admin_id = make_user(
         email="admin@example.com", password=PASSWORD, phone="03000000001", role="admin"

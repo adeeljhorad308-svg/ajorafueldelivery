@@ -363,3 +363,143 @@ def test_change6_login_ignores_unsafe_next_and_uses_dashboard(client, make_user,
     )
     assert response.status_code == 302
     assert response.headers["Location"] == "/app"
+
+
+# --- remaining docs/SECURITY.md checklist items (14 already covered above/elsewhere) --------
+
+
+def test_checklist_14_sql_injection_search_is_a_no_op(client, make_user):
+    admin_id = make_user(email="admin@example.com", role="admin")
+    with client.session_transaction() as session:
+        session["user_id"] = admin_id
+        session["role"] = "admin"
+        session["session_version"] = 0
+    response = client.get("/admin/customers", query_string={"q": "' OR 1=1 --"})
+    assert response.status_code == 200
+    _assert_always_on_headers(response)
+
+
+def test_checklist_15_headers_on_error_pages_and_api(app, client, make_user):
+    guest_404 = client.get("/this-does-not-exist")
+    _assert_always_on_headers(guest_404)
+
+    customer_id = make_user(email="cust@example.com", phone="03001112223", role="customer")
+    with client.session_transaction() as session:
+        session["user_id"] = customer_id
+        session["role"] = "customer"
+        session["session_version"] = 0
+    forbidden = client.get("/admin")
+    assert forbidden.status_code == 403
+    _assert_always_on_headers(forbidden)
+
+    app.config["WTF_CSRF_ENABLED"] = True
+    bad_csrf = client.post("/login", data={"email": "x@example.com", "password": "x"})
+    app.config["WTF_CSRF_ENABLED"] = False
+    assert bad_csrf.status_code == 400
+    _assert_always_on_headers(bad_csrf)
+
+    admin_id = make_user(email="admin2@example.com", phone="03001112224", role="admin")
+    with client.session_transaction() as session:
+        session["user_id"] = admin_id
+        session["role"] = "admin"
+        session["session_version"] = 0
+    api_ok = client.get("/api/admin/live")
+    assert api_ok.status_code == 200
+    _assert_always_on_headers(api_ok)
+    # 429 headers are covered by test_checklist_2 (its final response carries
+    # the same after_request hook); 500 is unreachable from a passing test
+    # without faking an unhandled exception, and shares that same hook too.
+
+
+def test_checklist_16_cookie_flags_in_production(app, make_user):
+    app.config["SESSION_COOKIE_SECURE"] = True
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_NAME"] = "__Host-ajora"
+    make_user(email="cust@example.com", password="StrongPass1", role="customer")
+    client = app.test_client()
+    response = client.post("/login", data={"email": "cust@example.com", "password": "StrongPass1"})
+    set_cookie_headers = response.headers.get_all("Set-Cookie")
+    cookie = next(h for h in set_cookie_headers if h.startswith("__Host-ajora="))
+    assert "HttpOnly" in cookie
+    assert "Secure" in cookie
+    assert "SameSite=Lax" in cookie
+
+
+GUEST_PROTECTED_GET_ROUTES = [
+    "/app",
+    "/app/orders/1/confirmed",
+    "/app/orders/1",
+    "/app/orders",
+    "/app/orders/1/repeat",
+    "/app/order/assistance",
+    "/app/order/emergency",
+    "/app/order/fuel",
+    "/app/order/generator",
+    "/admin",
+    "/admin/orders",
+    "/admin/customers",
+    "/admin/customers/1",
+    "/admin/drivers",
+    "/admin/emergency",
+    "/admin/orders/1",
+    "/admin/reports",
+    "/admin/services",
+    "/api/admin/live",
+]
+
+GUEST_PROTECTED_POST_ROUTES = [
+    "/app/order/assistance",
+    "/app/order/emergency",
+    "/app/order/fuel",
+    "/app/order/generator",
+    "/admin/customers/1/block",
+    "/admin/drivers",
+    "/admin/drivers/1",
+    "/admin/drivers/1/remove",
+    "/admin/orders/1/assign",
+    "/admin/orders/1/status",
+    "/admin/orders/1/call-done",
+    "/admin/services",
+    "/admin/services/1",
+]
+
+
+@pytest.mark.parametrize("url", GUEST_PROTECTED_GET_ROUTES)
+def test_checklist_3_and_5_guest_get_on_every_protected_route_redirects_to_login(client, url):
+    response = client.get(url, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["Location"].startswith("/login")
+
+
+@pytest.mark.parametrize("url", GUEST_PROTECTED_POST_ROUTES)
+def test_checklist_3_and_5_guest_post_on_every_protected_route_redirects_to_login(client, url):
+    response = client.post(url, data={}, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["Location"].startswith("/login")
+
+
+def test_checklist_4_guest_on_order_status_api_is_404_not_a_redirect(client):
+    # /api/orders/<id>/status checks g.current_user itself (no @login_required
+    # redirect), by design, so a poll from a logged-out tab 404s instead of
+    # bouncing to the login page.
+    response = client.get("/api/orders/1/status")
+    assert response.status_code == 404
+
+
+def test_checklist_18_env_file_is_gitignored_and_untracked():
+    import subprocess
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    gitignore = (repo_root / ".gitignore").read_text(encoding="utf-8")
+    assert ".env" in gitignore
+
+    tracked = subprocess.run(  # noqa: S603 (fixed args, no shell, repo-local check)
+        ["git", "ls-files", ".env"],  # noqa: S607 (relies on PATH like every other git call here)
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert tracked.stdout.strip() == ""

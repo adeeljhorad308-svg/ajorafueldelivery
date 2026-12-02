@@ -110,6 +110,84 @@ def test_add_driver_normalises_phone_and_vehicle_no(app, client, make_user):
         assert driver["vehicle_no"] == "LEA-9999"
 
 
+def test_add_driver_rejects_invalid_fields(app, client, make_user):
+    make_user(email="admin@example.com", password=PASSWORD, phone="03000000001", role="admin")
+    _login_as_admin(client, app)
+
+    response = client.post(
+        "/admin/drivers",
+        data=_driver_payload(name="X", phone="123", vehicle_no="??", area="Mars"),
+    )
+    assert response.status_code == 400
+    body = response.data.decode()
+    assert "2-60 characters" in body
+    assert "valid mobile number" in body
+    assert "vehicle number like" in body
+    assert "Pick an area" in body
+
+
+def test_update_404_for_missing_driver(app, client, make_user):
+    make_user(email="admin@example.com", password=PASSWORD, phone="03000000001", role="admin")
+    _login_as_admin(client, app)
+    response = client.post("/admin/drivers/999999", data=_driver_payload())
+    assert response.status_code == 404
+
+
+def test_edit_rejects_duplicate_phone_from_another_driver(app, client, make_user):
+    other_id = _make_driver(app, name="Other", status="Available")
+    driver_id = _make_driver(app, name="Mine", status="Available")
+    with app.app_context():
+        db = get_db()
+        other_phone = driver_queries.find_by_id(db, other_id)["phone"]
+    make_user(email="admin@example.com", password=PASSWORD, phone="03000000001", role="admin")
+    _login_as_admin(client, app)
+
+    response = client.post(
+        f"/admin/drivers/{driver_id}",
+        data=_driver_payload(phone=f"{other_phone[:4]}-{other_phone[4:]}"),
+    )
+    assert response.status_code == 400
+    assert "already used" in response.data.decode()
+
+
+def test_edit_rejects_duplicate_vehicle_no_from_another_driver(app, client, make_user):
+    other_id = _make_driver(app, name="Other", status="Available")
+    driver_id = _make_driver(app, name="Mine", status="Available")
+    with app.app_context():
+        db = get_db()
+        other_vehicle_no = driver_queries.find_by_id(db, other_id)["vehicle_no"]
+    make_user(email="admin@example.com", password=PASSWORD, phone="03000000001", role="admin")
+    _login_as_admin(client, app)
+
+    response = client.post(
+        f"/admin/drivers/{driver_id}", data=_driver_payload(vehicle_no=other_vehicle_no.lower())
+    )
+    assert response.status_code == 400
+    assert "already used" in response.data.decode()
+
+
+def test_edit_cannot_move_a_busy_driver_away_from_busy(app, client, make_user):
+    driver_id = _make_driver(app, name="Busy Driver", status="Busy")
+    with app.app_context():
+        db = get_db()
+        phone = driver_queries.find_by_id(db, driver_id)["phone"]
+        vehicle_no = driver_queries.find_by_id(db, driver_id)["vehicle_no"]
+    make_user(email="admin@example.com", password=PASSWORD, phone="03000000001", role="admin")
+    _login_as_admin(client, app)
+
+    response = client.post(
+        f"/admin/drivers/{driver_id}",
+        data=_driver_payload(
+            phone=f"{phone[:4]}-{phone[4:]}", vehicle_no=vehicle_no, status="Off Duty"
+        ),
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with app.app_context():
+        db = get_db()
+        assert driver_queries.find_by_id(db, driver_id)["status"] == "Busy"
+
+
 def test_busy_driver_cannot_be_removed(app, client, make_user):
     driver_id = _make_driver(app, name="Busy Driver", status="Busy")
     service_id = None
@@ -191,6 +269,13 @@ def test_available_switch_triggers_dispatch_pending(app, client, make_user):
         assert driver["status"] == "Busy"
         assert order["status"] == "Assigned"
         assert order["driver_id"] == driver_id
+
+
+def test_remove_404_for_missing_driver(app, client, make_user):
+    make_user(email="admin@example.com", password=PASSWORD, phone="03000000001", role="admin")
+    _login_as_admin(client, app)
+    response = client.post("/admin/drivers/999999/remove", data={})
+    assert response.status_code == 404
 
 
 def test_removed_driver_never_dispatched(app, client, make_user):

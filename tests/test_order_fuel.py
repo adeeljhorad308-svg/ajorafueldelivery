@@ -66,6 +66,20 @@ def test_total_equals_quantity_times_db_price(app, client, make_user):
     assert Decimal(str(order["total_amount"])) == Decimal("9030.00")
 
 
+def test_checklist_9_price_and_total_fields_in_payload_are_ignored(app, client, make_user):
+    _seed_fuel_services(app)
+    make_user()
+    _login(client)
+    payload = _order_payload(litres=20, price=1, total=1, total_amount=1, unit_price=1)
+    response = client.post("/app/order/fuel", json=payload)
+    assert response.status_code == 200
+    order_id = int(response.get_json()["redirect"].split("/")[3])
+    with app.app_context():
+        order = order_queries.find_by_id_for_user(get_db(), order_id, 1)
+    # 20 litres * DB price of Petrol (252.00), never the posted price=1/total=1.
+    assert Decimal(str(order["total_amount"])) == Decimal("5040.00")
+
+
 def test_double_submit_with_same_order_key_makes_one_order(app, client, make_user):
     _seed_fuel_services(app)
     make_user()

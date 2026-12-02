@@ -61,9 +61,40 @@ Demo logins (password is whatever you set as `DEMO_PASSWORD` in `.env`):
 
 ```
 pytest -q
+pytest --cov=app --cov-report=term-missing   # coverage table, target 85%+ on app/
 ruff check .
+ruff format --check .
 pip-audit -r requirements.txt
 ```
+
+## Load test
+
+Needs `requirements-dev.txt` installed. Never run this against `instance/ajora.db` —
+seed a separate copy first.
+
+```
+flask --app wsgi init-db
+flask --app wsgi seed
+waitress-serve --threads=16 --call app:create_app
+locust -f loadtest/locustfile.py --host http://127.0.0.1:8080 -u 200 -r 20 -t 10m --headless --csv loadtest/result
+```
+
+Pass marks (see `docs/PERFORMANCE.md`): 0 failures, 95th percentile under 1000 ms, no
+"database is locked" anywhere in the output.
+
+## Demo logins
+
+Password is whatever you set as `DEMO_PASSWORD` in `.env`, for every seeded account below:
+
+- `ali.raza@example.com` – has an order already On the way and one waiting on a call
+- `sana.iqbal@example.com` / `bilal.khan@example.com` – each has an open emergency request
+
+Admin accounts are never seeded — create one with `flask --app wsgi create-admin`.
+
+## Deploying
+
+See `DEPLOY.md` for the PythonAnywhere deploy steps. Not run against a live account as
+part of this pass — follow it step by step.
 
 ## Project documents
 
@@ -72,3 +103,4 @@ pip-audit -r requirements.txt
 - `docs/SECURITY.md` – security controls and the 19-item test list
 - `docs/PERFORMANCE.md` – speed targets and load test
 - `docs/FIGMA.md` – Figma node IDs for every screen
+- `DEPLOY.md` – PythonAnywhere deploy steps

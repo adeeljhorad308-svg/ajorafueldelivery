@@ -78,3 +78,67 @@ def test_car_wash_two_hours_ahead_is_accepted(app, client, make_user, monkeypatc
 
     response = client.post("/app/order/assistance", json=_payload(slot="12"))
     assert response.status_code == 200
+
+
+def test_car_wash_cannot_use_now_timing(app, client, make_user):
+    _seed_car_wash(app)
+    make_user()
+    _login(client)
+    response = client.post("/app/order/assistance", json=_payload(timing="now", slot=""))
+    assert response.status_code == 400
+    assert "at least 2 hours ahead" in response.get_json()["errors"]["timing"]
+
+
+def test_battery_help_now_is_accepted_and_dispatched_asap(app, client, make_user):
+    with app.app_context():
+        db = get_db()
+        service_queries.create_service(
+            db, "Battery help", "Assistance", "service", Decimal("500.00")
+        )
+        db.commit()
+    make_user()
+    _login(client)
+    response = client.post(
+        "/app/order/assistance",
+        json=_payload(service="Battery help", timing="now", slot="", price_snapshot="500.00"),
+    )
+    assert response.status_code == 200
+
+
+def test_double_submit_with_same_order_key_makes_one_order(app, client, make_user):
+    from app.queries import orders as order_queries
+
+    with app.app_context():
+        db = get_db()
+        service_queries.create_service(
+            db, "Battery help", "Assistance", "service", Decimal("500.00")
+        )
+        db.commit()
+    make_user()
+    _login(client)
+    payload = _payload(service="Battery help", timing="now", slot="", price_snapshot="500.00")
+    first = client.post("/app/order/assistance", json=payload)
+    second = client.post("/app/order/assistance", json=payload)
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.get_json()["redirect"] == second.get_json()["redirect"]
+    with app.app_context():
+        count = order_queries.count_for_user(get_db(), 1)
+    assert count == 1
+
+
+def test_stale_price_shows_price_updated_state_and_does_not_place_order(
+    app, client, make_user, monkeypatch
+):
+    from app.queries import orders as order_queries
+
+    _seed_car_wash(app)
+    make_user()
+    _login(client)
+    _freeze(monkeypatch, datetime(2026, 6, 15, 10, 0, tzinfo=KARACHI))
+    response = client.post("/app/order/assistance", json=_payload(slot="12", price_snapshot="1.00"))
+    assert response.status_code == 409
+    assert response.get_json()["status"] == "price_updated"
+    with app.app_context():
+        count = order_queries.count_for_user(get_db(), 1)
+    assert count == 0
