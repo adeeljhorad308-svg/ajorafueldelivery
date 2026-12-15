@@ -2,7 +2,7 @@
 # Development only (never needed on the server)
 pytest==9.2.0
 pytest-cov==7.1.0
-ruff==0.17.6
+ruff==0.17.7
 pip-audit==2.10.1
 locust==2.47.0
 waitress==3.0.2
